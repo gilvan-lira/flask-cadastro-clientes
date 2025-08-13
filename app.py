@@ -1,8 +1,6 @@
-from flask import Flask, render_template, request, redirect, url_for, session, send_file
+from flask import Flask, render_template, request, redirect, url_for
 import sqlite3
 import os
-from datetime import datetime
-import xlsxwriter
 
 app = Flask(__name__)
 app.secret_key = 'supersegredo'
@@ -10,78 +8,51 @@ app.secret_key = 'supersegredo'
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, 'clientes.db')
 
-def login_requerido(f):
-    from functools import wraps
-    @wraps(f)
-    def wrap(*args, **kwargs):
-        if 'usuario' not in session:
-            return redirect(url_for('login'))
-        return f(*args, **kwargs)
-    return wrap
+
+def get_connection():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
+def init_db():
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS clientes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nome TEXT NOT NULL,
+            endereco TEXT,
+            bairro TEXT,
+            cep TEXT,
+            cidade TEXT,
+            uf TEXT,
+            cpf TEXT NOT NULL,
+            rg TEXT,
+            orgao_expedidor TEXT,
+            telefone TEXT,
+            processo TEXT,
+            data_inicial TEXT,
+            data_final TEXT,
+            justica_vara TEXT,
+            whatsapp TEXT
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
+@app.route('/')
+def index():
+    return redirect(url_for('pesquisar'))
 
 
 @app.route('/form', methods=['GET', 'POST'])
 def form():
     if request.method == 'POST':
-        nome = request.form.get('nome')
-        cpf = request.form.get('cpf')
-        if not nome or not cpf:
-            return redirect('/form')
-
-        dados = (
-            request.form.get('nome'),
-            request.form.get('endereco'),
-            request.form.get('bairro'),
-            request.form.get('cep'),
-            request.form.get('cidade'),
-            request.form.get('uf'),
-            request.form.get('cpf'),
-            request.form.get('rg'),
-            request.form.get('orgao_expedidor'),
-            request.form.get('telefone'),
-            request.form.get('processo'),
-            request.form.get('data_inicial'),
-            request.form.get('data_final'),
-            request.form.get('justica_vara'),
-            request.form.get('whatsapp')
-        )
-
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute('''
-            INSERT INTO clientes (
-                nome, endereco, bairro, cep, cidade, uf, cpf, rg,
-                orgao_expedidor, telefone, processo, data_inicial,
-                data_final, justica_vara, whatsapp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', dados)
-        conn.commit()
-        conn.close()
-        return redirect('/form')
-
-    return render_template('form.html')
-
-
-@app.route('/')
-def index():
-    return redirect('/form')
-
-if __name__ == '__main__':
-    app.run(debug=True)
-@app.route('/editar/<int:id>', methods=['GET', 'POST'])
-def editar(id):
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-
-    if request.method == 'POST':
-        nome = request.form.get('nome')
-        cpf = request.form.get('cpf')
-        if not nome or not cpf:
-            conn.close()
-            return redirect('/form')
-
+        id_cliente = request.form.get('id')
         dados = (
             request.form.get('nome'),
             request.form.get('endereco'),
@@ -98,188 +69,98 @@ def editar(id):
             request.form.get('data_final'),
             request.form.get('justica_vara'),
             request.form.get('whatsapp'),
-            id
         )
-        cursor.execute('''
-            UPDATE clientes SET
-                nome=?, endereco=?, bairro=?, cep=?, cidade=?, uf=?, cpf=?, rg=?,
-                orgao_expedidor=?, telefone=?, processo=?, data_inicial=?, data_final=?, justica_vara=?, whatsapp=?
-            WHERE id=?
-        ''', dados)
+
+        conn = get_connection()
+        cursor = conn.cursor()
+        if id_cliente:
+            cursor.execute(
+                '''
+                UPDATE clientes SET
+                    nome=?, endereco=?, bairro=?, cep=?, cidade=?, uf=?, cpf=?, rg=?,
+                    orgao_expedidor=?, telefone=?, processo=?, data_inicial=?, data_final=?,
+                    justica_vara=?, whatsapp=?
+                WHERE id=?
+                ''',
+                dados + (id_cliente,),
+            )
+        else:
+            cursor.execute(
+                '''
+                INSERT INTO clientes (
+                    nome, endereco, bairro, cep, cidade, uf, cpf, rg,
+                    orgao_expedidor, telefone, processo, data_inicial, data_final,
+                    justica_vara, whatsapp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''',
+                dados,
+            )
         conn.commit()
         conn.close()
         return redirect(url_for('pesquisar'))
 
-    cursor.execute("SELECT * FROM clientes WHERE id=?", (id,))
+    # GET
+    return render_template('form.html', cliente=None)
+
+
+@app.route('/editar/<int:id>', methods=['GET'])
+def editar(id: int):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM clientes WHERE id=?', (id,))
     cliente = cursor.fetchone()
     conn.close()
+    if not cliente:
+        return redirect(url_for('pesquisar'))
     return render_template('form.html', cliente=cliente)
 
 
-@app.route('/imprimir/<int:id>')
-def imprimir(id):
-    conn = sqlite3.connect(DB_PATH)
+@app.route('/deletar/<int:id>', methods=['POST'])
+def deletar(id: int):
+    conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT nome, cpf, processo, justica_vara, data_inicial, data_final FROM clientes WHERE id=?", (id,))
-    cliente = cursor.fetchone()
+    cursor.execute('DELETE FROM clientes WHERE id=?', (id,))
+    conn.commit()
     conn.close()
-    return render_template("imprimir.html", cliente=cliente)
+    return redirect(url_for('pesquisar'))
 
 
-@app.route('/form', methods=['GET', 'POST'])
-def form():
-    if request.method == 'POST':
-        nome = request.form.get('nome')
-        cpf = request.form.get('cpf')
-        if not nome or not cpf:
-            return redirect('/form')
-
-        dados = (
-            request.form.get('nome'),
-            request.form.get('endereco'),
-            request.form.get('bairro'),
-            request.form.get('cep'),
-            request.form.get('cidade'),
-            request.form.get('uf'),
-            request.form.get('cpf'),
-            request.form.get('rg'),
-            request.form.get('orgao_expedidor'),
-            request.form.get('telefone'),
-            request.form.get('processo'),
-            request.form.get('data_inicial'),
-            request.form.get('data_final'),
-            request.form.get('justica_vara'),
-            request.form.get('whatsapp')
-        )
-
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute('''
-            INSERT INTO clientes (
-                nome, endereco, bairro, cep, cidade, uf, cpf, rg,
-                orgao_expedidor, telefone, processo, data_inicial,
-                data_final, justica_vara, whatsapp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', dados)
-        conn.commit()
-        conn.close()
-        return redirect('/form')
-
-    return render_template('form.html')
-
-
-@app.route('/form', methods=['GET', 'POST'])
-def form():
-    if request.method == 'POST':
-        nome = request.form.get('nome')
-        cpf = request.form.get('cpf')
-        if not nome or not cpf:
-            return redirect('/form')
-
-        dados = (
-            request.form.get('nome'),
-            request.form.get('endereco'),
-            request.form.get('bairro'),
-            request.form.get('cep'),
-            request.form.get('cidade'),
-            request.form.get('uf'),
-            request.form.get('cpf'),
-            request.form.get('rg'),
-            request.form.get('orgao_expedidor'),
-            request.form.get('telefone'),
-            request.form.get('processo'),
-            request.form.get('data_inicial'),
-            request.form.get('data_final'),
-            request.form.get('justica_vara'),
-            request.form.get('whatsapp')
-        )
-
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute('''
-            INSERT INTO clientes (
-                nome, endereco, bairro, cep, cidade, uf, cpf, rg,
-                orgao_expedidor, telefone, processo, data_inicial,
-                data_final, justica_vara, whatsapp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', dados)
-        conn.commit()
-        conn.close()
-        return redirect('/form')
-
-    return render_template('form.html')
-
-
-@app.route('/')
-def index():
-    return redirect('/form')
-
-
-@app.route('/pesquisar')
+@app.route('/pesquisar', methods=['GET'])
 def pesquisar():
-    conn = sqlite3.connect(DB_PATH)
+    nome = request.args.get('nome', '').strip()
+    cpf = request.args.get('cpf', '').strip()
+
+    conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM clientes ORDER BY id DESC")
+
+    filtros = []
+    params = []
+    if nome:
+        filtros.append('nome LIKE ?')
+        params.append(f'%{nome}%')
+    if cpf:
+        filtros.append('cpf LIKE ?')
+        params.append(f'%{cpf}%')
+
+    where = f"WHERE {' AND '.join(filtros)}" if filtros else ''
+    cursor.execute(f'SELECT * FROM clientes {where} ORDER BY id DESC', params)
     clientes = cursor.fetchall()
     conn.close()
-    return render_template("pesquisar.html", clientes=clientes)
+    return render_template('pesquisar.html', clientes=clientes, nome_busca=nome, cpf_busca=cpf)
 
 
-@app.route('/editar/<int:id>', methods=['GET', 'POST'])
-def editar(id):
-    conn = sqlite3.connect(DB_PATH)
+@app.route('/imprimir/<int:id>', methods=['GET'])
+def imprimir(id: int):
+    conn = get_connection()
     cursor = conn.cursor()
-
-    if request.method == 'POST':
-        nome = request.form.get('nome')
-        cpf = request.form.get('cpf')
-        if not nome or not cpf:
-            conn.close()
-            return redirect('/form')
-
-        dados = (
-            request.form.get('nome'),
-            request.form.get('endereco'),
-            request.form.get('bairro'),
-            request.form.get('cep'),
-            request.form.get('cidade'),
-            request.form.get('uf'),
-            request.form.get('cpf'),
-            request.form.get('rg'),
-            request.form.get('orgao_expedidor'),
-            request.form.get('telefone'),
-            request.form.get('processo'),
-            request.form.get('data_inicial'),
-            request.form.get('data_final'),
-            request.form.get('justica_vara'),
-            request.form.get('whatsapp'),
-            id
-        )
-        cursor.execute('''
-            UPDATE clientes SET
-                nome=?, endereco=?, bairro=?, cep=?, cidade=?, uf=?, cpf=?, rg=?,
-                orgao_expedidor=?, telefone=?, processo=?, data_inicial=?, data_final=?, justica_vara=?, whatsapp=?
-            WHERE id=?
-        ''', dados)
-        conn.commit()
-        conn.close()
+    cursor.execute('SELECT * FROM clientes WHERE id=?', (id,))
+    cliente = cursor.fetchone()
+    conn.close()
+    if not cliente:
         return redirect(url_for('pesquisar'))
-
-    cursor.execute("SELECT * FROM clientes WHERE id=?", (id,))
-    cliente = cursor.fetchone()
-    conn.close()
-    return render_template('form.html', cliente=cliente)
-
-
-@app.route('/imprimir/<int:id>')
-def imprimir(id):
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT nome, cpf, processo, justica_vara, data_inicial, data_final FROM clientes WHERE id=?", (id,))
-    cliente = cursor.fetchone()
-    conn.close()
-    return render_template("imprimir.html", cliente=cliente)
+    return render_template('imprimir.html', cliente=cliente)
 
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    init_db()
+    app.run(host='0.0.0.0', port=5000, debug=True)
